@@ -1202,10 +1202,14 @@ async function saveEntry() {
   const titleEl = document.querySelector('.w-title');
   const title = titleEl ? titleEl.value.trim() : '';
 
+  // Map frontend block names to what the backend model expects
+  // Frontend uses: dawn, evening, night
+  // Backend enum:  morning, evening, night
+  const blockNameMap = { dawn: 'morning', evening: 'evening', night: 'night' };
   const blocks = BLOCKS.map(function(b) {
     const ta = document.getElementById('ta-' + b);
     const text = ta ? ta.value.trim() : '';
-    return { blockName: b, text: text, wordCount: text ? text.split(/\s+/).filter(Boolean).length : 0, skipped: blockSt[b] === 'skipped' };
+    return { block: blockNameMap[b] || b, text: text, wordCount: text ? text.split(/\s+/).filter(Boolean).length : 0, skipped: blockSt[b] === 'skipped' };
   });
 
   try {
