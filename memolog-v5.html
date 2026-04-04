@@ -760,6 +760,7 @@ body.mood-overwhelmed .tb-night{--ta:#AA8ADD;--tb:#1A1624;--tb2:#221C34;--ts:#1E
       <div class="psect"><div class="plbl">Switch mood</div><div class="mmini"><button class="mmb on" data-mood="happy" onclick="setMood('happy',this)"><span>😊</span> Happy</button><button class="mmb" data-mood="calm" onclick="setMood('calm',this)"><span>😌</span> Calm</button><button class="mmb" data-mood="sad" onclick="setMood('sad',this)"><span>😔</span> Sad</button><button class="mmb" data-mood="overwhelmed" onclick="setMood('overwhelmed',this)"><span>😵</span> Overwhelmed</button><button class="mmb" data-mood="grateful" onclick="setMood('grateful',this)"><span>🙏</span> Grateful</button></div></div>
       <div class="psect"><div class="plbl">Ambient sound</div><div class="snd-col"><button class="sndbtn" onclick="toggleSound(this)">🌧 Rain</button><button class="sndbtn" onclick="toggleSound(this)">☕ Café</button><button class="sndbtn" onclick="toggleSound(this)">🌙 Night crickets</button><button class="sndbtn" onclick="toggleSound(this)">🌊 Ocean waves</button><button class="sndbtn" onclick="toggleSound(this)">🔕 Silence</button></div></div>
       <div class="psect"><div class="plbl">Release</div><button class="rel-btn" onclick="showRelease()">🕊 Let it go…</button></div>
+      <div class="psect"><div class="plbl">Save entry</div><button id="saveEntryBtn" onclick="saveEntry()" style="width:100%;padding:0.65rem;border-radius:100px;background:var(--accent);color:var(--acct);border:none;font-family:'DM Sans',sans-serif;font-size:0.82rem;font-weight:500;cursor:pointer;transition:opacity 0.15s;">Save entry</button></div>
       <div class="psect"><div class="plbl">This day last month</div><div class="fbcard"><div class="fbdate">Feb 26</div><div class="fbtext">"Finished a long week. Felt lighter than expected…"</div></div></div>
     </aside>
   </div>
@@ -1190,48 +1191,169 @@ function doRelease(){
   setTimeout(function(){BLOCKS.forEach(function(b){var ta=document.getElementById('ta-'+b);ta.value='';updateWC(b);});},800);
 }
 
-/* ── DASHBOARD ── */
-var entries=[
-  {date:'Mar 26',title:'A quiet kind of good day',preview:'Made chai before anything else. The morning light was different today — softer, slower.',mood:'happy',words:214,photo:true},
-  {date:'Mar 25',title:'Tired but not broken',preview:'Didn\'t finish what I planned. But I showed up. That counts for something.',mood:'calm',words:178,photo:false},
-  {date:'Mar 24',title:'Something shifted',preview:'Can\'t explain it but something felt lighter after that walk.',mood:'grateful',words:312,photo:true},
-  {date:'Mar 23',title:'The sky at 2am',preview:'Couldn\'t sleep. Sat by the window for an hour. The city was so quiet.',mood:'sad',words:96,photo:false},
-  {date:'Mar 22',title:'Too much in my head',preview:'Everything came at once today. Wrote for 20 minutes and still felt loud inside.',mood:'overwhelmed',words:267,photo:false},
-  {date:'Mar 20',title:'Called mom',preview:'First time in three weeks. Talked for an hour. Forgot how much I needed that.',mood:'grateful',words:189,photo:true},
-  {date:'Mar 19',title:'Small win',preview:'Finished the chapter. Brewed coffee after. Sat with the feeling.',mood:'happy',words:143,photo:false},
-  {date:'Mar 18',title:'Just existing today',preview:'Some days don\'t have a story. This was one. And that\'s okay.',mood:'calm',words:88,photo:false},
-];
+/* ── SAVE ENTRY TO BACKEND ── */
+async function saveEntry() {
+  const token = localStorage.getItem('memolog_token');
+  if (!token) { alert('Please log in first.'); return; }
 
-function renderEntries(filter,cid){
-  var filtered=filter==='all'?entries:filter==='photo'?entries.filter(function(e){return e.photo;}):entries.filter(function(e){return e.mood===filter;});
-  document.getElementById(cid).innerHTML=filtered.map(function(e){var mc=moodCfg[e.mood];return '<div class="ecard"><div class="ec-top"><div class="ec-date">'+e.date+'</div><div class="ec-mp" style="background:'+mc.bg+';color:'+mc.text+';">'+moodInfo[e.mood].emoji+' '+moodInfo[e.mood].label+'</div></div><div class="ec-title">'+e.title+'</div><div class="ec-prev">'+e.preview+'</div><div class="ec-foot">'+(e.photo?'<span class="ec-ph">📷 Photo</span>':'')+'<span class="ec-wc">'+e.words+' words</span></div></div>';}).join('');
+  const btn = document.getElementById('saveEntryBtn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving\u2026'; }
+
+  const titleEl = document.querySelector('.w-title');
+  const title = titleEl ? titleEl.value.trim() : '';
+
+  const blocks = BLOCKS.map(function(b) {
+    const ta = document.getElementById('ta-' + b);
+    const text = ta ? ta.value.trim() : '';
+    return { blockName: b, text: text, wordCount: text ? text.split(/\s+/).filter(Boolean).length : 0, skipped: blockSt[b] === 'skipped' };
+  });
+
+  try {
+    const res = await fetch(API_BASE + '/entries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ title: title, mood: currentMood, blocks: blocks, date: new Date().toISOString() })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      if (btn) { btn.disabled = false; btn.textContent = '\u2713 Saved'; setTimeout(function(){ btn.textContent = 'Save entry'; }, 2000); }
+    } else {
+      alert('Save failed: ' + (data.error || 'Unknown error'));
+      if (btn) { btn.disabled = false; btn.textContent = 'Save entry'; }
+    }
+  } catch (err) {
+    alert('Network error: ' + err.message);
+    if (btn) { btn.disabled = false; btn.textContent = 'Save entry'; }
+  }
 }
 
-function filterDash(filter,btn){document.querySelectorAll('#dashFilters .fbtn').forEach(function(b){b.classList.remove('on');});btn.classList.add('on');renderEntries(filter,'dashEntries');}
+/* ── DASHBOARD — Real user data from API ── */
+var _allEntries = [];
 
-function buildDash(){
-  var counts={happy:14,calm:10,sad:8,overwhelmed:5,grateful:5};var max=14;
-  document.getElementById('dashBars').innerHTML=Object.keys(counts).map(function(mood){var count=counts[mood];var mc=moodCfg[mood];var pct=Math.round((count/max)*100);return '<div class="brow"><div class="blbl"><span style="font-size:13px;">'+moodInfo[mood].emoji+'</span> '+moodInfo[mood].label+'</div><div class="btrack"><div class="bfill" style="width:'+pct+'%;background:'+mc.bar+';"></div></div><div class="bcnt">'+count+'</div></div>';}).join('');
-  var entryDays=new Set([1,2,3,5,6,7,8,10,12,14,15,17,18,19,20,22,23,24,25,26]);
-  var mbd={1:'happy',2:'calm',3:'grateful',5:'sad',6:'happy',7:'calm',8:'happy',10:'grateful',12:'happy',14:'happy',15:'grateful',17:'sad',18:'calm',19:'happy',20:'grateful',22:'overwhelmed',23:'sad',24:'grateful',25:'calm',26:'happy'};
-  var dl=['Su','Mo','Tu','We','Th','Fr','Sa'];
-  var html=dl.map(function(d){return '<div class="cal-dl">'+d+'</div>';}).join('');
-  for(var d=1;d<=31;d++){var has=entryDays.has(d);var isT=d===26;var m=mbd[d];var bg=has&&m?moodCfg[m].bar:'transparent';var tc=has?'#fff':'var(--faint)';html+='<div class="cday'+(has?' has':'')+(isT?' today':'')+'" style="background:'+bg+';color:'+tc+';">'+d+'</div>';}
-  document.getElementById('dashCal').innerHTML=html;
-  var streak=[false,true,true,true,true,true,true,false,true,true,false,true,true,true,false,false,true,true,true,true,true,false,true,true,true,true,true,true];
-  document.getElementById('dashStreak').innerHTML=streak.map(function(on){return '<div class="sdot2" style="background:'+(on?'var(--accent)':'var(--bg2)')+'"></div>';}).join('');
-  renderEntries('all','dashEntries');
+function getAuthHeaders() {
+  return { 'Authorization': 'Bearer ' + localStorage.getItem('memolog_token') };
 }
 
-function buildMoodTracker(){
-  var days7=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];var h7=[44,30,55,20,62,48,38];var m7=['happy','calm','grateful','sad','happy','calm','grateful'];
-  document.getElementById('wBars').innerHTML=days7.map(function(d,i){var mc=moodCfg[m7[i]];return '<div class="wb-w"><div class="wb" style="height:'+h7[i]+'px;background:'+mc.bar+';"></div></div>';}).join('');
-  document.getElementById('wLabels').innerHTML=days7.map(function(d){return '<div style="font-size:0.59rem;color:var(--faint);text-align:center;flex:1;">'+d+'</div>';}).join('');
-  var mSeq=['happy','calm','','sad','happy','calm','happy','','grateful','','happy','','happy','happy','grateful','','sad','calm','happy','grateful','','overwhelmed','sad','grateful','calm','happy','happy','','','',''];
-  var hl=['Su','Mo','Tu','We','Th','Fr','Sa'];
-  var hh=hl.map(function(l){return '<div class="hm-l">'+l+'</div>';}).join('');
-  mSeq.forEach(function(m,i){var mc=m?moodCfg[m]:null;hh+=mc?'<div class="hm-c" style="background:'+mc.bar+';color:#fff;">'+( i+1)+'</div>':'<div class="hm-c" style="background:var(--bg2);color:var(--faint);">'+(i+1)+'</div>';});
-  document.getElementById('mHeat').innerHTML=hh;
+function renderEntries(filter, cid) {
+  var filtered = filter === 'all' ? _allEntries
+    : filter === 'photo' ? _allEntries.filter(function(e){ return e.hasPhotos; })
+    : _allEntries.filter(function(e){ return e.mood === filter; });
+
+  if (filtered.length === 0) {
+    document.getElementById(cid).innerHTML = '<div style="color:var(--muted);font-size:0.85rem;padding:2rem 0;text-align:center;">No entries yet. Start writing! \u270d\ufe0f</div>';
+    return;
+  }
+
+  document.getElementById(cid).innerHTML = filtered.map(function(e) {
+    var mc = moodCfg[e.mood] || moodCfg.calm;
+    var preview = '';
+    if (e.blocks && e.blocks.length) {
+      var firstBlock = e.blocks.find(function(b){ return b.text && b.text.trim(); });
+      if (firstBlock) preview = firstBlock.text.slice(0, 120) + (firstBlock.text.length > 120 ? '\u2026' : '');
+    }
+    var dateStr = e.dateString || e.date || '';
+    var words = e.totalWordCount || 0;
+    return '<div class="ecard"><div class="ec-top"><div class="ec-date">' + dateStr + '</div><div class="ec-mp" style="background:' + mc.bg + ';color:' + mc.text + ';">' + moodInfo[e.mood].emoji + ' ' + moodInfo[e.mood].label + '</div></div><div class="ec-title">' + (e.title || 'Untitled') + '</div><div class="ec-prev">' + preview + '</div><div class="ec-foot">' + (e.hasPhotos ? '<span class="ec-ph">\ud83d\udcf7 Photo</span>' : '') + '<span class="ec-wc">' + words + ' words</span></div></div>';
+  }).join('');
+}
+
+function filterDash(filter, btn) {
+  document.querySelectorAll('#dashFilters .fbtn').forEach(function(b){ b.classList.remove('on'); });
+  btn.classList.add('on');
+  renderEntries(filter, 'dashEntries');
+}
+
+function buildCalFromEntries(entries) {
+  var today = new Date();
+  var year = today.getFullYear();
+  var month = today.getMonth();
+  var monthStr = year + '-' + String(month + 1).padStart(2, '0');
+  var daysInMonth = new Date(year, month + 1, 0).getDate();
+  var firstDay = new Date(year, month, 1).getDay();
+  var entryMap = {};
+  entries.forEach(function(e){ if (e.dateString) entryMap[e.dateString] = e.mood; });
+  var dl = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+  var html = dl.map(function(d){ return '<div class="cal-dl">' + d + '</div>'; }).join('');
+  for (var i = 0; i < firstDay; i++) html += '<div class="cday empty"></div>';
+  for (var d = 1; d <= daysInMonth; d++) {
+    var ds = monthStr + '-' + String(d).padStart(2, '0');
+    var m = entryMap[ds];
+    var isT = d === today.getDate() && today.getMonth() === month;
+    var bg = m ? moodCfg[m].bar : 'transparent';
+    var tc = m ? '#fff' : 'var(--faint)';
+    html += '<div class="cday' + (m ? ' has' : '') + (isT ? ' today' : '') + '" style="background:' + bg + ';color:' + tc + ';">' + d + '</div>';
+  }
+  document.getElementById('dashCal').innerHTML = html;
+}
+
+async function buildDash() {
+  const token = localStorage.getItem('memolog_token');
+  if (!token) return;
+  document.getElementById('dashEntries').innerHTML = '<div style="color:var(--muted);font-size:0.85rem;padding:2rem 0;text-align:center;">Loading your entries\u2026</div>';
+  try {
+    const res = await fetch(API_BASE + '/entries?limit=100', { headers: getAuthHeaders() });
+    const data = await res.json();
+    _allEntries = data.entries || [];
+    var counts = {happy:0, calm:0, sad:0, overwhelmed:0, grateful:0};
+    _allEntries.forEach(function(e){ if (counts[e.mood] !== undefined) counts[e.mood]++; });
+    var max = Math.max.apply(null, Object.values(counts)) || 1;
+    document.getElementById('dashBars').innerHTML = Object.keys(counts).map(function(mood) {
+      var count = counts[mood]; var mc = moodCfg[mood]; var pct = Math.round((count / max) * 100);
+      return '<div class="brow"><div class="blbl"><span style="font-size:13px;">' + moodInfo[mood].emoji + '</span> ' + moodInfo[mood].label + '</div><div class="btrack"><div class="bfill" style="width:' + pct + '%;background:' + mc.bar + ';"></div></div><div class="bcnt">' + count + '</div></div>';
+    }).join('');
+    buildCalFromEntries(_allEntries);
+    var dateSet = new Set(_allEntries.map(function(e){ return e.dateString; }));
+    var streakDots = '';
+    for (var i = 27; i >= 0; i--) {
+      var d = new Date(Date.now() - i * 86400000);
+      var ds = d.toISOString().split('T')[0];
+      streakDots += '<div class="sdot2" style="background:' + (dateSet.has(ds) ? 'var(--accent)' : 'var(--bg2)') + '"></div>';
+    }
+    document.getElementById('dashStreak').innerHTML = streakDots;
+    renderEntries('all', 'dashEntries');
+  } catch (err) {
+    document.getElementById('dashEntries').innerHTML = '<div style="color:var(--muted);font-size:0.85rem;padding:2rem 0;text-align:center;">Could not load entries. Check your connection.</div>';
+  }
+}
+
+async function buildMoodTracker() {
+  const token = localStorage.getItem('memolog_token');
+  if (!token) return;
+  var entries = _allEntries;
+  if (!entries.length) {
+    try {
+      const res = await fetch(API_BASE + '/entries?limit=100', { headers: getAuthHeaders() });
+      const data = await res.json();
+      entries = _allEntries = data.entries || [];
+    } catch(e) { entries = []; }
+  }
+  var days7 = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  var dateMap = {};
+  entries.forEach(function(e){ if (e.dateString) dateMap[e.dateString] = e.mood; });
+  var barHtml = '', labelHtml = '';
+  for (var i = 6; i >= 0; i--) {
+    var d = new Date(Date.now() - i * 86400000);
+    var ds = d.toISOString().split('T')[0];
+    var mood = dateMap[ds]; var mc = mood ? moodCfg[mood] : null; var height = mood ? 48 : 8;
+    barHtml += '<div class="wb-w"><div class="wb" style="height:' + height + 'px;background:' + (mc ? mc.bar : 'var(--bg2)') + ';"></div></div>';
+    labelHtml += '<div style="font-size:0.59rem;color:var(--faint);text-align:center;flex:1;">' + days7[d.getDay()] + '</div>';
+  }
+  document.getElementById('wBars').innerHTML = barHtml;
+  document.getElementById('wLabels').innerHTML = labelHtml;
+  var today = new Date(); var year = today.getFullYear(); var month = today.getMonth();
+  var monthStr = year + '-' + String(month + 1).padStart(2, '0');
+  var daysInMonth = new Date(year, month + 1, 0).getDate();
+  var firstDay = new Date(year, month, 1).getDay();
+  var hl = ['Su','Mo','Tu','We','Th','Fr','Sa'];
+  var hh = hl.map(function(l){ return '<div class="hm-l">' + l + '</div>'; }).join('');
+  for (var i = 0; i < firstDay; i++) hh += '<div></div>';
+  for (var d = 1; d <= daysInMonth; d++) {
+    var ds = monthStr + '-' + String(d).padStart(2, '0');
+    var mood = dateMap[ds]; var mc = mood ? moodCfg[mood] : null;
+    hh += mc ? '<div class="hm-c" style="background:' + mc.bar + ';color:#fff;">' + d + '</div>'
+             : '<div class="hm-c" style="background:var(--bg2);color:var(--faint);">' + d + '</div>';
+  }
+  document.getElementById('mHeat').innerHTML = hh;
 }
 
 window.addEventListener('resize',function(){var canvas=document.getElementById('atmoCanvas');if(canvas&&canvas.style.display!=='none'){canvas.width=window.innerWidth;canvas.height=window.innerHeight;}});
